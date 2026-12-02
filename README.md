@@ -8,7 +8,7 @@ Bundles follow the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/Go
 
 **Three ways in, one agent:**
 
-- **MCP server** — `memory_query` / `memory_add` / `memory_update` / `memory_status` / `memory_maintain` tools over stdio or streamable HTTP. Each call drives an internal LLM agent with the OKF spec in its system prompt.
+- **MCP server** — `memory_query` / `memory_add` / `memory_update` / `memory_status` / `memory_maintain` tools over stdio or streamable HTTP. Each call drives an internal LLM agent with the OKF spec in its system prompt. `memory_add` answers at once and writes in the background. Pending writes are held in memory only, so one still running when the server stops is lost.
 - **Web UI** — browse the bundle (tree, concept viewer with Mermaid diagrams, update log, conformance badge), see the memory as an Obsidian-style **force-directed graph** (drag/pan/zoom, colored by type, sized by connections, orphans ringed red, click to open), and chat with the same agent to test it. Tool calls render inline so you can watch it work.
 - **Query-path replay** — every agent run (query/mutation/chat) records its traversal (searches → reads → writes) as a compact notation, persisted under `<bundle>/.traces/`. The graph view lists recent runs; selecting one replays the path as numbered directed hops over the graph — visited concepts ringed, search hits dotted, everything else faded.
 - **CLI** — `pnpm agent:query "..."` / `pnpm agent:mutate "..."` smoke entries.
@@ -267,7 +267,7 @@ A client LLM that only sees four bare tool names never gets the instinct to chec
 1. the MCP initialize **`instructions`** field (clients like Claude put it in the system prompt), and
 2. the **`memory_query` tool description** — the universal fallback every tool-calling client loads.
 
-The seed regenerates fresh for every new session. After `memory_add` / `memory_update` in a long-lived (stdio) session, the tool description refreshes via `tools/list_changed`, so the session sees its own writes. Out-of-band edits (hand edits, other clients) are picked up on the next session.
+The seed regenerates fresh for every new session. After a write in a long-lived (stdio) session, the tool description refreshes via `tools/list_changed`, so the session sees its own writes. For `memory_add` that refresh comes once the background write has finished. Out-of-band edits (hand edits, other clients) are picked up on the next session.
 
 ### Graph health & maintenance
 

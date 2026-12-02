@@ -70,6 +70,32 @@ export async function buildMcpServer(kb: KnowledgeBase, abortSignal?: AbortSigna
     }
   };
 
+  const describeOutcome = (outcome: MutationOutcome): string => {
+    if (outcome.ok) {
+      return `recorded: ${outcome.result.filesChanged.join(", ") || "no files changed"}`;
+    }
+    if (outcome.status === "partial") {
+      return `partly recorded (${outcome.filesChanged.join(", ")}): ${outcome.error}`;
+    }
+    return `not recorded: ${outcome.error}`;
+  };
+
+  /**
+   * Run a memory_add write detached from the call that asked for it. The caller
+   * has already been answered, so the outcome goes to the log instead. No request
+   * or transport signal is passed, so closing an HTTP response or cancelling a
+   * stdio call does not stop the write. Logs go to stderr: over stdio, stdout
+   * carries the protocol.
+   */
+  const recordInBackground = (instruction: string) => {
+    runMutation(kb, instruction)
+      .then(async (outcome) => {
+        console.error(`[understory] memory_add ${describeOutcome(outcome)}`);
+        await refreshSeed();
+      })
+      .catch((err: unknown) => console.error(`[understory] memory_add failed: ${(err as Error).message}`));
+  };
+
   const mutationOutcomeResponse = (outcome: MutationOutcome) => {
     if (outcome.ok) {
       const { summary, filesChanged } = outcome.result;
@@ -103,7 +129,7 @@ export async function buildMcpServer(kb: KnowledgeBase, abortSignal?: AbortSigna
     {
       title: "Add knowledge",
       description:
-        "Provide free-form knowledge (facts, docs, decisions, runbooks). An internal agent searches for overlap, then creates or extends OKF concepts; indexes and the update log are maintained automatically.",
+        "Provide free-form knowledge (facts, docs, decisions, runbooks). An internal agent searches for overlap, then creates or extends OKF concepts; indexes and the update log are maintained automatically. The write runs in the background: this call returns at once and does not confirm the result.",
       inputSchema: {
         content: z.string().describe("The knowledge to record, in any prose form"),
         suggested_path: z
@@ -112,7 +138,7 @@ export async function buildMcpServer(kb: KnowledgeBase, abortSignal?: AbortSigna
           .describe('Optional bundle path hint, e.g. "/apis/payments.md"'),
       },
     },
-    async ({ content, suggested_path }, extra) => {
+    async ({ content, suggested_path }) => {
       // Wrap the payload as an explicit directive. Bare content (e.g. a plain
       // fact like "The user's name is Anirban Kar.") otherwise reads as a chat
       // message and the agent replies conversationally instead of persisting it.
@@ -126,9 +152,15 @@ export async function buildMcpServer(kb: KnowledgeBase, abortSignal?: AbortSigna
         `must use the write tools.\n\n` +
         `KNOWLEDGE TO RECORD:\n${content}` +
         (suggested_path ? `\n\nIf it fits, place new content at ${suggested_path}.` : "");
-      const outcome = await runMutation(kb, instruction, { abortSignal: cancelOn(extra.signal) });
-      await refreshSeed();
-      return mutationOutcomeResponse(outcome);
+      recordInBackground(instruction);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: "Queued for background recording. This call does not confirm the write.",
+          },
+        ],
+      };
     }
   );
 

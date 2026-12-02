@@ -139,6 +139,42 @@ describe("runMutation", () => {
   });
 });
 
+describe("runMutation queue", () => {
+  it("runs one mutation at a time per bundle", async () => {
+    const kb = new KnowledgeBase(root);
+    const started: string[] = [];
+    let finishFirst!: () => void;
+    generateText.mockImplementation(async ({ prompt }) => {
+      started.push(prompt);
+      if (prompt === "first") await new Promise<void>((resolve) => (finishFirst = resolve));
+      return { text: "Recorded.", steps: [] };
+    });
+
+    const first = runMutation(kb, "first");
+    const second = runMutation(kb, "second");
+
+    await vi.waitFor(() => expect(started).toEqual(["first"]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toEqual(["first"]);
+
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(started).toEqual(["first", "second"]);
+  });
+
+  it("keeps the queue moving when a run fails", async () => {
+    const kb = new KnowledgeBase(root);
+    generateText
+      .mockRejectedValueOnce(new Error("model unreachable"))
+      .mockResolvedValueOnce({ text: "Recorded.", steps: [] });
+
+    const [failed, ok] = await Promise.all([runMutation(kb, "first"), runMutation(kb, "second")]);
+
+    expect(failed).toMatchObject({ ok: false, status: "failed", error: "model unreachable" });
+    expect(ok.ok).toBe(true);
+  });
+});
+
 describe("resolveMaxSteps", () => {
   it("defaults to 12 steps", () => {
     expect(resolveMaxSteps({})).toEqual({ steps: 12 });

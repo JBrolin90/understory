@@ -228,11 +228,32 @@ export async function runQuery(
   }
 }
 
-/** Knowledge add/update — full toolset, low temperature. */
-export async function runMutation(
+/**
+ * Mutation runs queue per bundle. A run reads the tree and then writes what it
+ * decided, so two overlapping runs would plan against stale state and overwrite
+ * each other. Keyed by the KnowledgeBase, which is one instance per memory.
+ */
+const mutationRuns = new WeakMap<KnowledgeBase, Promise<void>>();
+
+/**
+ * Knowledge add/update — full toolset, low temperature. Waits for any earlier
+ * run on the same bundle to finish first.
+ */
+export function runMutation(
   kb: KnowledgeBase,
   instruction: string,
   options: AgentOptions = {}
+): Promise<MutationOutcome> {
+  const previous = mutationRuns.get(kb) ?? Promise.resolve();
+  const run = previous.then(() => runMutationNow(kb, instruction, options));
+  mutationRuns.set(kb, run.then(() => undefined, () => undefined));
+  return run;
+}
+
+async function runMutationNow(
+  kb: KnowledgeBase,
+  instruction: string,
+  options: AgentOptions
 ): Promise<MutationOutcome> {
   const ctx = await promptContext(kb, "mutate");
   const recorder = new TraceRecorder();
