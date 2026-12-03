@@ -13,6 +13,8 @@ Bundles follow the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/Go
 - **Query-path replay** — every agent run (query/mutation/chat) records its traversal (searches → reads → writes) as a compact notation, persisted under `<bundle>/.traces/`. The graph view lists recent runs; selecting one replays the path as numbered directed hops over the graph — visited concepts ringed, search hits dotted, everything else faded.
 - **CLI** — `pnpm agent:query "..."` / `pnpm agent:mutate "..."` smoke entries.
 - **Profiles** — optionally host several isolated memories on one server, each selected by its own API key. See [Profiles](#profiles-several-isolated-memories-on-one-server).
+- **Dreaming** (opt-in) — on an interval, deterministic signals (orphans, broken links, likely duplicates, oversized concepts, recent activity) decide whether an agent run is worth it; a healthy memory costs nothing. Enable with `DREAM_INTERVAL`.
+- **Query cache and hot memory** (opt-in) — repeated questions answer from cache until the bundle changes (`QUERY_CACHE`, `QUERY_CACHE_TTL`). Recent writes and answers form a working set that a cheap tool-free model call checks before the full agent run (`HOT_MEMORY`, `HOT_MEMORY_TTL`).
 
 **Design rule: conformance is enforced in code, not prompts.** The deterministic bundle layer validates frontmatter (`type` required), regenerates `index.md` files, appends `log.md` entries (newest-first, spec §7), and sandboxes all paths to the bundle root. The LLM decides *what* to change; the code guarantees the result is a conformant bundle.
 
@@ -115,8 +117,8 @@ pnpm monorepo:
 
 | Package | What |
 |---|---|
-| `packages/core` | OKF bundle layer (zero LLM) + agent (Vercel AI SDK tool loop: search/read/list/write/patch/delete) + provider registry |
-| `packages/server` | Express: MCP streamable-HTTP at `/mcp`, stdio bin, REST browse API at `/api/*`, streaming chat at `/api/chat`, serves the web build |
+| `packages/core` | OKF bundle layer (zero LLM) + agent (Vercel AI SDK tool loop: search/read/list/write/patch/delete) + provider registry with fallback + query cache, hot memory, dreaming, trace recording |
+| `packages/server` | Express: MCP streamable-HTTP at `/mcp`, stdio bin (`bin/ustory`), REST browse API at `/api/*`, streaming chat at `/api/chat`, profiles and `/admin` API, serves the web build |
 | `packages/web` | Vite + React + TS + Tailwind: bundle browser + agent chat (`useChat`) |
 
 Providers are configured through `LLM_API_BASE_URL`, `LLM_API_KEY`, `LLM_API_FORMAT` (`openai` or `anthropic`), and `LLM_MODEL`. Any OpenAI-compatible endpoint (DeepSeek, OpenAI, Groq, OpenRouter, llama.cpp, etc.) works with `LLM_API_FORMAT=openai`; Anthropic-compatible endpoints use `LLM_API_FORMAT=anthropic`. Optional fallback uses the matching `LLM_FALLBACK_*` variables.
@@ -281,10 +283,18 @@ This design mirrors the pattern in Karpathy's [LLM Wiki](https://gist.github.com
 ## Tests
 
 ```bash
-pnpm test                                  # core: 18 tests (spec §5/§6/§7/§9, sandbox, search, concurrency)
+pnpm test                                  # runs core and server suites (vitest; server also typechecks its tests)
 pnpm --filter @understory/server exec tsx scripts/mcp-smoke.mts   # MCP stdio round-trip (needs SMOKE_BUNDLE + an API key)
 ```
 
+Coverage today: `packages/core/test` (about 100 cases: OKF spec §5/§6/§7/§9, sandbox, search, agent runs, providers and transport, stream tool calls, query cache, hot memory, dreaming, trace usage) and `packages/server/test` (about 35 cases: auth, profiles, chat abort, async `memory_add` over stdio and HTTP, seed generation).
+
 ## Environment
 
-See [.env.example](.env.example). `BUNDLE_ROOT` is required; `GIT_AUTOCOMMIT=true` commits every mutation.
+See [.env.example](.env.example). Either `BUNDLE_ROOT` (one memory) or `PROFILES_ROOT` (one memory per profile, takes precedence) is required; `GIT_AUTOCOMMIT=true` commits every mutation.
+
+Other knobs worth knowing:
+
+- `AGENT_MAX_STEPS` (default 12) — a run that uses every step is reported as unfinished, never as success.
+- `LLM_TIMEOUT` — optional total deadline per model run; unset means no deadline, since local models can be slow. A disconnecting client always cancels its in-flight work.
+- `DREAM_INTERVAL`, `DREAM_INSIGHTS`, `QUERY_CACHE*`, `HOT_MEMORY*` — see the feature list above.
