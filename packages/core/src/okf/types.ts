@@ -37,6 +37,8 @@ export interface SearchHit {
   /** Snippet of body text around the first match, if the match was in the body. */
   snippet?: string;
   score: number;
+  /** Which rankings found this concept. Present on hybrid results only. */
+  sources?: ("lexical" | "semantic")[];
 }
 
 export type LogAction = "Creation" | "Update" | "Deletion";

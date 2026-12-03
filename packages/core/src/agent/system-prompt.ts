@@ -4,6 +4,15 @@ export interface PromptContext {
   /** Compact tree listing to orient the agent without a tool round-trip. */
   treeSummary: string;
   mode: "query" | "mutate" | "chat";
+  /** Whether search also matches by meaning (hybrid) rather than keywords only. */
+  semantic: boolean;
+}
+
+/** How the agent should read a search miss, depending on the search mode. */
+function searchNature(semantic: boolean): string {
+  return semantic
+    ? "search matches by meaning as well as by keywords, but a miss still does not prove absence"
+    : "search is keyword-based, not semantic, so one empty search proves nothing";
 }
 
 export function buildSystemPrompt(ctx: PromptContext): string {
@@ -34,17 +43,17 @@ export function buildSystemPrompt(ctx: PromptContext): string {
 
 ${ctx.treeSummary || "(empty bundle)"}
 
-${modeSection(ctx.mode)}`;
+${modeSection(ctx.mode, ctx.semantic)}`;
 }
 
-function modeSection(mode: PromptContext["mode"]): string {
+function modeSection(mode: PromptContext["mode"], semantic: boolean): string {
   switch (mode) {
     case "query":
       return `## Your task mode: QUERY (read-only)
 
 Answer the user's question from the knowledge base. Search, read the relevant concepts, then answer. End your answer with a "Sources:" line listing the bundle paths you used.
 
-RETRIEVAL PROTOCOL — search is keyword-based, not semantic, so one empty search proves nothing:
+RETRIEVAL PROTOCOL — ${searchNature(semantic)}:
 1. Search with the question's key terms.
 2. On a miss, retry once or twice with synonyms, broader terms, or related entities the answer might be filed under.
 3. Still nothing? Check the bundle layout (above, or via list_directory) and read_concept EVERY concept whose type, name, or description could plausibly relate to the question — knowledge is often filed under different wording than the question uses.
@@ -69,6 +78,6 @@ When done, summarize exactly what changed: every file created, updated, or delet
 
 You are in an interactive session with a human testing the knowledge base. You may both answer questions and make changes when asked. Narrate what you're doing briefly. Always state which files you touched or read.
 
-When answering a question, follow the retrieval protocol — search is keyword-based, not semantic, so one empty search proves nothing: retry with synonyms, then check the bundle layout and read_concept any plausibly related concept; knowledge is often filed under different wording than the question uses. Only declare "not found" after that.`;
+When answering a question, follow the retrieval protocol — ${searchNature(semantic)}: retry with synonyms, then check the bundle layout and read_concept any plausibly related concept; knowledge is often filed under different wording than the question uses. Only declare "not found" after that.`;
   }
 }

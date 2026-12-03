@@ -29,6 +29,15 @@ export async function runDream(
   // Injectable for tests.
   runner: typeof runMutation = runMutation
 ): Promise<DreamReport> {
+  // Keep the embedding index current and its file intact before anything else.
+  // Cheap when nothing changed; a failing embedding endpoint does not stop the dream.
+  const index = await kb.verifySemanticIndex();
+  if (index.status === "repaired") {
+    console.log("[understory] dream: semantic index file rewritten from memory");
+  } else if (index.status === "failed") {
+    console.error(`[understory] dream: semantic index check failed: ${index.error}`);
+  }
+
   const [lint, graph, log, fat] = await Promise.all([
     kb.lint(),
     kb.graph(),

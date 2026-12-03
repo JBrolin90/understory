@@ -21,6 +21,13 @@ services:
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_API_FORMAT: ${LLM_API_FORMAT:-openai}
       LLM_MODEL: ${LLM_MODEL:-}
+      # Hybrid search (keywords + embeddings) via OpenCode Go's embedding endpoint.
+      # Uses the same key as the librarian LLM. If the key is missing or the endpoint
+      # is down, search falls back to keywords only.
+      SEMANTIC_SEARCH: "true"
+      EMBEDDING_API_BASE_URL: https://opencode.ai/inference/go/openai/v1
+      EMBEDDING_API_KEY: ${OPENCODE_API_KEY:-}
+      EMBEDDING_MODEL: qwen3-embedding-8b
       # Fallback model
       LLM_FALLBACK_API_BASE_URL: ${LLM_FALLBACK_API_BASE_URL:-}
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}

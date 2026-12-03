@@ -26,6 +26,12 @@ services:
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_API_FORMAT: ${LLM_API_FORMAT:-openai}
       LLM_MODEL: ${LLM_MODEL:-}
+      # Optional hybrid search (keywords + embeddings). Needs an OpenAI-compatible
+      # /embeddings endpoint, e.g. a llama-server started with --embedding.
+      SEMANTIC_SEARCH: ${SEMANTIC_SEARCH:-false}
+      EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       # Fallback model
       LLM_FALLBACK_API_BASE_URL: ${LLM_FALLBACK_API_BASE_URL:-}
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}

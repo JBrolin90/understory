@@ -13,6 +13,7 @@ Bundles follow the [Open Knowledge Format (OKF) v0.1 spec](https://github.com/Go
 - **Query-path replay** — every agent run (query/mutation/chat) records its traversal (searches → reads → writes) as a compact notation, persisted under `<bundle>/.traces/`. The graph view lists recent runs; selecting one replays the path as numbered directed hops over the graph — visited concepts ringed, search hits dotted, everything else faded.
 - **CLI** — `pnpm agent:query "..."` / `pnpm agent:mutate "..."` smoke entries.
 - **Profiles** — optionally host several isolated memories on one server, each selected by its own API key. See [Profiles](#profiles-several-isolated-memories-on-one-server).
+- **Semantic search** (opt-in) — keyword results fused with embedding similarity, so a question finds a concept worded differently. Concepts are embedded per section; the index is derived data in `<bundle>/.index/`. See [Semantic search](#semantic-search).
 - **Dreaming** (opt-in) — on an interval, deterministic signals (orphans, broken links, likely duplicates, oversized concepts, recent activity) decide whether an agent run is worth it; a healthy memory costs nothing. Enable with `DREAM_INTERVAL`.
 - **Query cache and hot memory** (opt-in) — repeated questions answer from cache until the bundle changes (`QUERY_CACHE`, `QUERY_CACHE_TTL`). Recent writes and answers form a working set that a cheap tool-free model call checks before the full agent run (`HOT_MEMORY`, `HOT_MEMORY_TTL`).
 
@@ -280,6 +281,34 @@ Memory is a graph, not a pile of notes, and graphs rot: concepts go **orphaned**
 
 This design mirrors the pattern in Karpathy's [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) (index.md + log.md, create-vs-enrich, lint for orphans). Deferred from that pattern until scale warrants: an explicit page-type schema, and hybrid FTS5+embedding search (the naive scan in `search.ts` is fine into the low thousands of concepts).
 
+### Semantic search
+
+Keyword search misses paraphrases ("ship on a weekday" will not find "Release freeze: no Friday deploys" by keyword alone). With semantic search on, every query is answered from two rankings: the keyword scorer and a vector search over embedded concept sections. The two are merged by rank (Reciprocal Rank Fusion), so an exact name still ranks first.
+
+Turn it on with an OpenAI-compatible `/embeddings` endpoint. It is separate from the chat model, and most local servers can run an embedding model alongside it:
+
+```bash
+# on the inference box: an embedding model on its own port
+llama-server -m nomic-embed-text-v1.5.gguf --embedding --host 0.0.0.0 --port 8081
+
+# understory
+SEMANTIC_SEARCH=true
+EMBEDDING_API_BASE_URL=http://inference-box:8081/v1
+EMBEDDING_MODEL=nomic-embed-text-v1.5
+```
+
+Things to know:
+
+- **Off by default.** With `SEMANTIC_SEARCH` unset, search is unchanged and no index is created.
+- **Your text leaves the box** when the embedding endpoint is remote: concept text and queries are sent to it. Point it at a local server if that matters.
+- **The index is a cache.** It lives in `<bundle>/.index/`, is rebuilt from the markdown, and is added to the bundle's `.gitignore` so autocommit never records vectors. Deleting it is safe.
+- **Updates are incremental.** Each write re-embeds only the sections that changed. Changing `EMBEDDING_MODEL` or `EMBEDDING_CHUNK_TOKENS` rebuilds the whole index on the next search.
+- **Dreaming checks the index.** Each dream first brings the index up to date and rewrites its file from memory if the file is missing or unreadable. Nothing is re-embedded for that check.
+- **Failure is non-fatal.** If the endpoint is down, a search answers from keywords alone and the agent is told so. An incomplete configuration (for example no `EMBEDDING_MODEL`) stops the server at startup instead.
+- **Search results** can carry `sources` (`lexical`, `semantic`, or both) showing which ranking found each concept.
+
+Design notes and the evaluation plan are in [semantic-search.md](semantic-search.md).
+
 ## Tests
 
 ```bash
@@ -287,7 +316,7 @@ pnpm test                                  # runs core and server suites (vitest
 pnpm --filter @understory/server exec tsx scripts/mcp-smoke.mts   # MCP stdio round-trip (needs SMOKE_BUNDLE + an API key)
 ```
 
-Coverage today: `packages/core/test` (about 100 cases: OKF spec §5/§6/§7/§9, sandbox, search, agent runs, providers and transport, stream tool calls, query cache, hot memory, dreaming, trace usage) and `packages/server/test` (about 35 cases: auth, profiles, chat abort, async `memory_add` over stdio and HTTP, seed generation).
+Coverage today: `packages/core/test` (about 120 cases: OKF spec §5/§6/§7/§9, sandbox, keyword and hybrid search, index maintenance, agent runs, providers and transport, stream tool calls, query cache, hot memory, dreaming, trace usage) and `packages/server/test` (37 cases: auth, profiles, chat abort, async `memory_add` over stdio and HTTP, seed generation). Semantic search tests use a deterministic fake embedder, so they need no model.
 
 ## Environment
 

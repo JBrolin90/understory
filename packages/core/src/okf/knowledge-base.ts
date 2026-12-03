@@ -5,6 +5,7 @@ import { pruneEmptyDirs, regenerateIndexChain } from "./indexer.js";
 import { appendLog, readLog } from "./logger.js";
 import { searchBundle, listTypes, type SearchOptions } from "./search.js";
 import { validateBundle } from "./validate.js";
+import { EmbeddingIndex, fuseRankings, openAIEmbedder, type Embedder, type SemanticConfig } from "../semantic/index.js";
 import { lintBundle, type LintReport } from "./lint.js";
 import { buildGraph, type GraphData } from "./graph.js";
 import type {
@@ -20,7 +21,22 @@ import type {
 export interface KnowledgeBaseOptions {
   /** Commit after each mutation. Requires the bundle to be inside a git repo. */
   gitAutocommit?: boolean;
+  /** Enables hybrid (keyword + embedding) search. Omit for keyword-only search. */
+  semantic?: SemanticConfig;
+  /** Overrides the embedder built from `semantic` (tests, alternative backends). */
+  embedder?: Embedder;
 }
+
+/** How a search was answered. `semanticError` is set when hybrid search fell back to keywords. */
+export interface SearchOutcome {
+  hits: SearchHit[];
+  mode: "hybrid" | "lexical";
+  semanticError?: string;
+}
+
+/** Candidates taken from each ranking before fusion. */
+const FUSION_DEPTH = 50;
+const DEFAULT_LIMIT = 20;
 
 /**
  * The one write-path into the bundle. Spec conformance (index.md, log.md,
@@ -30,11 +46,38 @@ export interface KnowledgeBaseOptions {
 export class KnowledgeBase {
   readonly bundle: Bundle;
   private readonly git: SimpleGit | null;
+  private readonly semanticIndex: EmbeddingIndex | null;
   private mutationQueue: Promise<unknown> = Promise.resolve();
 
   constructor(bundleRoot: string, private readonly options: KnowledgeBaseOptions = {}) {
     this.bundle = new Bundle(bundleRoot);
     this.git = options.gitAutocommit ? simpleGit(this.bundle.root) : null;
+    this.semanticIndex = options.semantic
+      ? new EmbeddingIndex(this.bundle, options.semantic, options.embedder ?? openAIEmbedder(options.semantic))
+      : null;
+  }
+
+  /** Whether hybrid search is configured for this memory. */
+  get semanticEnabled(): boolean {
+    return this.semanticIndex !== null;
+  }
+
+  /** Brings the embedding index up to date now (tests, CLI). No-op without semantic search. */
+  refreshSemanticIndex(): Promise<void> {
+    return this.semanticIndex ? this.semanticIndex.refresh() : Promise.resolve();
+  }
+
+  /**
+   * Refreshes the embedding index and checks its file on disk (used by the dream).
+   * Never throws: a failing embedding endpoint is reported, not fatal.
+   */
+  async verifySemanticIndex(): Promise<{ status: "disabled" | "ok" | "repaired" | "failed"; error?: string }> {
+    if (!this.semanticIndex) return { status: "disabled" };
+    try {
+      return { status: await this.semanticIndex.verify() };
+    } catch (err) {
+      return { status: "failed", error: (err as Error).message };
+    }
   }
 
   /**
@@ -88,8 +131,38 @@ export class KnowledgeBase {
     return this.bundle.listTree();
   }
 
-  search(query: string, options?: SearchOptions): Promise<SearchHit[]> {
-    return searchBundle(this.bundle, query, options);
+  /** Ranked concept hits. Hybrid when semantic search is configured, keyword-only otherwise. */
+  async search(query: string, options: SearchOptions = {}): Promise<SearchHit[]> {
+    return (await this.searchDetailed(query, options)).hits;
+  }
+
+  /**
+   * Like `search`, but also reports how the ranking was produced. An embedding
+   * failure never fails the search: it degrades to keyword results and says why.
+   */
+  async searchDetailed(query: string, options: SearchOptions = {}): Promise<SearchOutcome> {
+    const limit = options.limit ?? DEFAULT_LIMIT;
+    // Browse mode (no query text) has nothing to embed.
+    if (!this.semanticIndex || query.trim() === "") {
+      return { hits: await searchBundle(this.bundle, query, options), mode: "lexical" };
+    }
+    const depth = Math.max(limit, FUSION_DEPTH);
+    const lexical = await searchBundle(this.bundle, query, { ...options, limit: depth });
+    try {
+      const semantic = await this.semanticIndex.query(
+        query,
+        { type: options.type, tags: options.tags },
+        depth
+      );
+      return {
+        hits: fuseRankings(lexical, semantic, this.options.semantic!.rrfK, limit),
+        mode: "hybrid",
+      };
+    } catch (err) {
+      const semanticError = (err as Error).message;
+      console.error(`[understory] semantic search unavailable, using keywords only: ${semanticError}`);
+      return { hits: lexical.slice(0, limit), mode: "lexical", semanticError };
+    }
   }
 
   listTypes(): Promise<string[]> {
@@ -168,6 +241,8 @@ export class KnowledgeBase {
     await regenerateIndexChain(this.bundle, path.posix.dirname(conceptPath));
     const linked = `[${conceptPath.split("/").pop()}](${conceptPath})`;
     await appendLog(this.bundle, action, logSummary || `${action} of ${linked}.`);
+    // Re-embed the changed sections in the background; searches refresh on demand too.
+    this.semanticIndex?.scheduleRefresh();
     if (this.git) {
       try {
         await this.git.add(".");

@@ -5,6 +5,7 @@
  *   BUNDLE_ROOT=../sample-bundle pnpm agent:mutate "Add a concept about the users table"
  */
 import { KnowledgeBase } from "../okf/index.js";
+import { resolveSemanticConfig } from "../semantic/index.js";
 import { runQuery, runMutation } from "./agent.js";
 
 const [mode, ...rest] = process.argv.slice(2);
@@ -18,6 +19,7 @@ if (!bundleRoot || !input || !["query", "mutate"].includes(mode)) {
 
 const kb = new KnowledgeBase(bundleRoot, {
   gitAutocommit: process.env.GIT_AUTOCOMMIT === "true",
+  semantic: resolveSemanticConfig() ?? undefined,
 });
 
 if (mode === "query") {

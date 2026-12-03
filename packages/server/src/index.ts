@@ -1,6 +1,13 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { KnowledgeBase, resolveFallbackConfig, resolveLlmTimeout, resolveMaxSteps, resolveModelConfig } from "@understory/core";
+import {
+  KnowledgeBase,
+  resolveFallbackConfig,
+  resolveLlmTimeout,
+  resolveMaxSteps,
+  resolveModelConfig,
+  resolveSemanticConfig,
+} from "@understory/core";
 import { adminRouter } from "./admin.js";
 import { buildApp } from "./app.js";
 import { startDreamer } from "./dreamer.js";
@@ -30,8 +37,17 @@ let admin: ReturnType<typeof adminRouter> | undefined;
 let serving: string;
 
 try {
+  // Fails fast on an incomplete SEMANTIC_SEARCH setup; null = keyword-only search.
+  const semantic = resolveSemanticConfig();
+  const kbOptions = { gitAutocommit, semantic: semantic ?? undefined };
+  if (semantic) {
+    console.log(`[understory] search: hybrid (keywords + embeddings: ${semantic.model} @ ${semantic.baseURL})`);
+  } else {
+    console.log("[understory] search: keywords only (set SEMANTIC_SEARCH=true for hybrid search)");
+  }
+
   if (profilesRoot) {
-    const registry = new ProfileRegistry(profilesRoot, { gitAutocommit });
+    const registry = new ProfileRegistry(profilesRoot, kbOptions);
     const existing = await registry.memories();
     if (gitAutocommit) {
       for (const { name, kb } of existing) await requireGitReady(kb, `profile "${name}"`);
@@ -55,7 +71,7 @@ try {
       console.log("[understory] admin: /admin disabled (set ADMIN_TOKEN, or manage profiles with the CLI)");
     }
   } else {
-    const kb = new KnowledgeBase(bundleRoot!, { gitAutocommit });
+    const kb = new KnowledgeBase(bundleRoot!, kbOptions);
     if (gitAutocommit) await requireGitReady(kb, "the bundle");
     const authToken = process.env.AUTH_TOKEN;
     host = singleMemoryHost(kb, authToken);

@@ -49,7 +49,7 @@ interface ResolvedAgentModel {
 
 async function promptContext(kb: KnowledgeBase, mode: "query" | "mutate" | "chat") {
   const [types, tree] = await Promise.all([kb.listTypes(), kb.listTree()]);
-  return { existingTypes: types, treeSummary: formatTree(tree), mode };
+  return { existingTypes: types, treeSummary: formatTree(tree), mode, semantic: kb.semanticEnabled };
 }
 
 async function resolveAgentModel(

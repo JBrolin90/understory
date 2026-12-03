@@ -5,7 +5,14 @@
  *     -e LLM_PROVIDER=openrouter -- node <repo>/packages/server/dist/mcp/stdio.js
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { KnowledgeBase, resolveFallbackConfig, resolveLlmTimeout, resolveMaxSteps, resolveModelConfig } from "@understory/core";
+import {
+  KnowledgeBase,
+  resolveFallbackConfig,
+  resolveLlmTimeout,
+  resolveMaxSteps,
+  resolveModelConfig,
+  resolveSemanticConfig,
+} from "@understory/core";
 import { buildMcpServer } from "./server.js";
 
 const bundleRoot = process.env.BUNDLE_ROOT;
@@ -44,6 +51,8 @@ console.error(`[understory] agent max steps: ${maxSteps.steps}`);
 
 const kb = new KnowledgeBase(bundleRoot, {
   gitAutocommit: process.env.GIT_AUTOCOMMIT === "true",
+  // stdout is the protocol channel here, so the mode is reported on stderr.
+  semantic: resolveSemanticConfig() ?? undefined,
 });
 
 if (process.env.GIT_AUTOCOMMIT === "true") {
